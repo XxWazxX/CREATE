@@ -249,10 +249,11 @@ export function ProjectCard({
           </Link>
           <button
             onClick={() => useUI.getState().openDialog({ type: "project-share", projectId: project.id })}
-            className="border-line-strong text-muted hover:text-fg hover:bg-hover inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs font-medium"
+            className="border-line-strong text-muted hover:text-fg hover:bg-hover grid size-7 shrink-0 place-items-center rounded-full border"
             title="Partager le projet (S)"
+            aria-label="Partager le projet"
           >
-            <Share2 className="size-3.5" /> Partager
+            <Share2 className="size-3.5" />
           </button>
         </div>
         <div className="absolute top-3.5 right-3.5 opacity-0 transition-opacity group-hover:opacity-100 max-md:opacity-100">
