@@ -166,10 +166,26 @@ async function uploadVersionAudio(opts: {
 // New tracks
 // ---------------------------------------------------------------------------
 
+/**
+ * Largest file the storage accepts (Supabase: 50 MB on the free plan). Raise it with
+ * NEXT_PUBLIC_MAX_UPLOAD_MB once the plan / Storage setting allows bigger files.
+ */
+const MAX_UPLOAD_BYTES = (Number(process.env.NEXT_PUBLIC_MAX_UPLOAD_MB) || 50) * 1024 * 1024;
+
+function tooBig(file: File) {
+  if (file.size <= MAX_UPLOAD_BYTES) return false;
+  toast.error(`${file.name} est trop lourd (${Math.round(file.size / 1024 / 1024)} Mo)`, {
+    description: `Le stockage accepte ${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)} Mo maximum par fichier (limite du plan gratuit Supabase).`,
+    duration: 12000,
+  });
+  return true;
+}
+
 export async function importFiles(files: File[], opts: { projectId?: string | null } = {}) {
-  const audio = files.filter(isAudioFile);
-  const skipped = files.length - audio.length;
+  const sounds = files.filter(isAudioFile);
+  const skipped = files.length - sounds.length;
   if (skipped) toast.error(`${skipped} fichier${skipped > 1 ? "s ignorés" : " ignoré"} (pas de l'audio)`);
+  const audio = sounds.filter((f) => !tooBig(f));
   if (!audio.length) return [];
 
   const uid = await currentUserId();
@@ -236,6 +252,7 @@ export async function importFiles(files: File[], opts: { projectId?: string | nu
 
 export async function uploadNewVersion(trackId: string, file: File, label?: string) {
   if (!isAudioFile(file)) throw new Error("Ce n'est pas un fichier audio");
+  if (tooBig(file)) return;
   const uid = await currentUserId();
   const versionId = crypto.randomUUID();
   const mime = audioMime(file);
