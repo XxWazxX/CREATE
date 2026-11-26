@@ -14,6 +14,7 @@ import {
   Timeline,
   TrackTable,
 } from "@/components/analytics/widgets";
+import { LinkStats } from "@/components/analytics/link-stats";
 import { PageHeader } from "@/components/ui/misc";
 import { Skeleton } from "@/components/ui/spinner";
 import { formatListened, formatRate, perTrack, summarizeEmails, summarizePlays } from "@/lib/analytics/stats";
@@ -37,7 +38,7 @@ export default function AnalyticsPage() {
     <div className="pb-10">
       <PageHeader
         title="Analytics"
-        subtitle="Ouvertures, clics et écoutes de tes prods envoyées"
+        subtitle="E-mails, liens de partage et écoutes de tes prods"
         actions={<PeriodPicker value={period} onChange={setPeriod} />}
       />
       <div className="px-4 md:px-8">
@@ -150,6 +151,13 @@ function Content({
         ) : (
           <NoData>Aucune lecture enregistrée sur cette période.</NoData>
         )}
+      </Section>
+
+      <Section
+        title="Liens de partage"
+        description="Chaque lien d’écoute créé avec Partager : visites et écoutes, qu’il ait été envoyé par e-mail ou copié."
+      >
+        <LinkStats view={view} projectName={projectName} />
       </Section>
 
       <Section title="Prods les plus écoutées" description="Classées par écoutes qualifiées.">
