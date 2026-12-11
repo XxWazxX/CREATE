@@ -5,6 +5,7 @@ import {
   Download,
   ExternalLink,
   FolderInput,
+  FolderMinus,
   FolderPlus,
   Heart,
   HeartOff,
@@ -65,6 +66,31 @@ export async function trashWithUndo(ids: string[]) {
   }
 }
 
+export async function removeFromProjectWithUndo(ids: string[]) {
+  const before = new Map<string, string[]>();
+  for (const id of ids) {
+    const pid = findTrack(id)?.project_id;
+    if (pid) before.set(pid, [...(before.get(pid) ?? []), id]);
+  }
+  const moved = [...before.values()].flat();
+  if (!moved.length) return;
+  try {
+    await moveTracks(moved, null);
+    toast(`${moved.length > 1 ? `${moved.length} morceaux retirés` : "Morceau retiré"} du projet`, {
+      description: "Toujours disponible dans la bibliothèque",
+      action: {
+        label: "Annuler",
+        onClick: () =>
+          void Promise.all([...before].map(([pid, list]) => moveTracks(list, pid))).catch((e) =>
+            toast.error(errorMessage(e)),
+          ),
+      },
+    });
+  } catch (e) {
+    toast.error("Impossible de retirer du projet", { description: errorMessage(e) });
+  }
+}
+
 export async function duplicateWithToast(track: Track) {
   const id = toast.loading(`Duplication de « ${track.title} »…`);
   try {
@@ -117,6 +143,9 @@ export function trackMenu(
         },
       },
       { type: "submenu", label: "Ajouter à un projet", icon: FolderInput, items: projectItems },
+      ...(ids.some((id) => findTrack(id)?.project_id)
+        ? [{ label: "Retirer du projet", icon: FolderMinus, onSelect: () => removeFromProjectWithUndo(ids) } as MenuEntry]
+        : []),
       { type: "separator" },
       { label: `Supprimer ${ids.length} morceaux`, icon: Trash2, danger: true, onSelect: () => trashWithUndo(ids) },
     ];
@@ -159,6 +188,15 @@ export function trackMenu(
     },
     { label: "Renommer", icon: Type, onSelect: () => ui.openDialog({ type: "rename-track", trackId: track.id }) },
     { type: "submenu", label: "Ajouter à un projet", icon: FolderInput, items: projectItems },
+    ...(track.project_id
+      ? [
+          {
+            label: "Retirer du projet",
+            icon: FolderMinus,
+            onSelect: () => removeFromProjectWithUndo([track.id]),
+          } as MenuEntry,
+        ]
+      : []),
     {
       label: track.favorite ? "Retirer des favoris" : "Ajouter aux favoris",
       icon: track.favorite ? HeartOff : Heart,
