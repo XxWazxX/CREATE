@@ -32,6 +32,7 @@ import { EmptyState } from "@/components/ui/misc";
 import { Skeleton } from "@/components/ui/spinner";
 import { useProjects } from "@/lib/data/library";
 import { MissingMigrationError, reorderTracks, useTracks } from "@/lib/data/tracks";
+import { inProject } from "@/lib/project-members";
 import type { Filters } from "@/lib/search";
 import type { Project } from "@/lib/types";
 import { useUI } from "@/lib/ui-store";
@@ -68,7 +69,7 @@ export default function ProjectPage() {
       children: list
         .filter((p) => p.parent_id === id)
         .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })),
-      ownTracks: tracks.filter((t) => t.project_id === id),
+      ownTracks: tracks.filter((t) => inProject(t, id)),
     };
   }, [projects, tracks, id]);
 
@@ -138,7 +139,7 @@ export default function ProjectPage() {
       preset={preset}
       defaultSort={PROJECT_ORDER}
       onReorder={(ids) =>
-        reorderTracks(ids).catch((e) =>
+        reorderTracks(ids, id).catch((e) =>
           toast.error(errorMessage(e), { duration: e instanceof MissingMigrationError ? 15000 : 5000 }),
         )
       }
@@ -186,7 +187,7 @@ export default function ProjectPage() {
                 <ProjectCard
                   key={c.id}
                   project={c}
-                  tracks={tracks.filter((t) => t.project_id === c.id)}
+                  tracks={tracks.filter((t) => inProject(t, c.id))}
                   childCount={(projects ?? []).filter((p) => p.parent_id === c.id).length}
                 />
               ))}

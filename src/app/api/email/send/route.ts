@@ -2,6 +2,7 @@ import { z } from "zod";
 import { hashToken, newTrackingToken } from "@/lib/analytics/tracking-server";
 import { mailProvider, sendEmail } from "@/lib/email/mailer";
 import { renderProjectEmail, type EmailTrack } from "@/lib/email/template";
+import { extrasOf, membersFilter, sortForProject } from "@/lib/project-members";
 import { createClient } from "@/lib/supabase/server";
 import { DEFAULT_SETTINGS, type Settings } from "@/lib/types";
 import { PUBLIC_APP_URL } from "@/lib/utils";
@@ -54,24 +55,24 @@ export async function POST(req: Request) {
   if (share.expires_at && new Date(share.expires_at) <= new Date()) {
     return Response.json({ error: "Ce lien a expiré : crée un nouveau lien avant d'envoyer." }, { status: 409 });
   }
-  const trackQuery = () =>
+  // Prods of the project, including those added to it from another project (migration 0007).
+  const { data: extraRows } = await supabase
+    .from("project_tracks")
+    .select("track_id, position")
+    .eq("project_id", share.project_id);
+  const extras = extrasOf(extraRows);
+  const [{ data: project }, { data: rawTracks }, { data: profile }] = await Promise.all([
+    supabase.from("projects").select("id, name, cover_path").eq("id", share.project_id).maybeSingle(),
     supabase
       .from("tracks")
-      .select("id, title, bpm, key, duration, cover_path, current_version_id")
-      .eq("project_id", share.project_id)
+      .select("id, title, bpm, key, duration, cover_path, current_version_id, project_id, position, created_at")
+      .or(membersFilter(share.project_id as string, extras))
       .is("deleted_at", null)
-      .not("file_path", "is", null);
-  const [{ data: project }, ordered, { data: profile }] = await Promise.all([
-    supabase.from("projects").select("id, name, cover_path").eq("id", share.project_id).maybeSingle(),
-    // Same order as the project page (oldest first until migration 0006 is applied).
-    trackQuery()
-      .order("position", { ascending: true, nullsFirst: false })
-      .order("created_at", { ascending: true }),
+      .not("file_path", "is", null),
     supabase.from("profiles").select("display_name, settings").eq("id", auth.user.id).maybeSingle(),
   ]);
-  const tracks = ordered.error
-    ? (await trackQuery().order("created_at", { ascending: true })).data
-    : ordered.data;
+  // Same order as the project page.
+  const tracks = sortForProject(rawTracks ?? [], share.project_id as string, extras);
   if (!project) return Response.json({ error: "Projet introuvable" }, { status: 404 });
 
   const settings: Settings["email"] = {

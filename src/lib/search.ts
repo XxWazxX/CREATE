@@ -1,4 +1,5 @@
 import { camelot, normalizeKey, shortKey } from "@/lib/music";
+import { inProject, projectIdsOf } from "@/lib/project-members";
 import type { Project, Tag, Track } from "@/lib/types";
 
 /**
@@ -17,7 +18,7 @@ export function buildIndex(tracks: Track[], projects: Project[], tags: Tag[]): S
       t.artist,
       t.producer,
       t.genre,
-      t.project_id ? pName.get(t.project_id) : null,
+      ...projectIdsOf(t).map((id) => pName.get(id)),
       ...t.tag_ids.map((id) => tName.get(id)),
       t.bpm != null ? `${Math.round(t.bpm)}bpm ${Math.round(t.bpm)} bpm` : null,
       t.key,
@@ -106,8 +107,8 @@ export function applyFilters(tracks: Track[], f: Filters): Track[] {
     if (keys && !keys.has(normalizeKey(t.key) ?? "")) return false;
     if (genres && !genres.has((t.genre ?? "").toLowerCase())) return false;
     if (f.tagIds?.length && !f.tagIds.every((id) => t.tag_ids.includes(id))) return false;
-    if (f.projectId === "none" && t.project_id) return false;
-    if (f.projectId && f.projectId !== "none" && t.project_id !== f.projectId) return false;
+    if (f.projectId === "none" && projectIdsOf(t).length) return false;
+    if (f.projectId && f.projectId !== "none" && !inProject(t, f.projectId)) return false;
     const created = new Date(t.created_at).getTime();
     if (from != null && created < from) return false;
     if (to != null && created >= to) return false;

@@ -11,6 +11,7 @@ import { useProjects, useTags } from "@/lib/data/library";
 import { useTracks } from "@/lib/data/tracks";
 import { ALL_KEYS, camelot, keyLabel, shortKey } from "@/lib/music";
 import { usePlayer } from "@/lib/player/store";
+import { positionIn } from "@/lib/project-members";
 import { activeFilterCount, applyFilters, buildIndex, searchTracks, type Filters } from "@/lib/search";
 import type { Project, Track } from "@/lib/types";
 import { pickAndImport } from "@/lib/upload/pick";
@@ -76,6 +77,9 @@ export function LibraryView({
     let list = tracks ?? [];
     if (scope) list = list.filter(scope);
     if (preset) list = applyFilters(list, preset);
+    // Project page: each prod sorted by its place in this project (it can be in several).
+    const pid = preset?.projectId;
+    if (pid && pid !== "none") list = list.map((t) => ({ ...t, position: positionIn(t, pid) }));
     return list;
   }, [tracks, scope, preset]);
 
@@ -262,6 +266,7 @@ export function LibraryView({
           showProject={showProject}
           emptyState={empty}
           onReorder={onReorder && !deferredQuery.trim() && !filterCount ? onReorder : undefined}
+          projectId={uploadProjectId}
         />
       )}
     </div>

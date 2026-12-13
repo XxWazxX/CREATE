@@ -9,6 +9,7 @@ import {
   requestInfo,
   SESSION_TOKEN_RE,
 } from "@/lib/analytics/tracking-server";
+import { extrasOf, membersFilter } from "@/lib/project-members";
 import { resolveProjectShare } from "@/lib/project-share-server";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -58,9 +59,17 @@ export async function POST(req: Request, ctx: RouteContext<"/api/p/[token]/liste
   const { share } = r;
   const admin = createAdminClient();
 
+  const { data: extraRows } = await admin
+    .from("project_tracks")
+    .select("track_id, position")
+    .eq("project_id", share.project_id);
   const [{ data: owner }, { data: tracks }] = await Promise.all([
     admin.from("project_shares").select("user_id").eq("id", share.id).single(),
-    admin.from("tracks").select("id").eq("project_id", share.project_id).is("deleted_at", null),
+    admin
+      .from("tracks")
+      .select("id")
+      .or(membersFilter(share.project_id, extrasOf(extraRows)))
+      .is("deleted_at", null),
   ]);
   if (!owner) return noContent();
   const allowed = new Set((tracks ?? []).map((t) => t.id as string));

@@ -33,6 +33,8 @@ export type Track = {
   updated_at: string;
   /** Manual order inside its project (null = after the ordered ones; absent before migration 0006). */
   position?: number | null;
+  /** Other projects the prod also appears in, with its place there (migration 0007). */
+  extra_projects?: { project_id: string; position: number | null }[];
   /** tag ids (joined client-side from track_tags) */
   tag_ids: string[];
 };

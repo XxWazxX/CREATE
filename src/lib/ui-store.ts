@@ -5,7 +5,7 @@ import { create } from "zustand";
 export type DialogState =
   | { type: "edit"; trackId: string }
   | { type: "project-share"; projectId: string; view?: "email" }
-  | { type: "move"; trackIds: string[] }
+  | { type: "move"; trackIds: string[]; add?: boolean }
   | { type: "rename-track"; trackId: string }
   | { type: "project"; mode: "create"; kind: "project" | "folder"; parentId?: string | null; moveTrackIds?: string[] }
   | { type: "project"; mode: "rename"; projectId: string }

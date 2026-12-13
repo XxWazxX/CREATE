@@ -11,6 +11,7 @@ import { Kbd } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/spinner";
 import { useProfile, useProjects } from "@/lib/data/library";
 import { useTracks } from "@/lib/data/tracks";
+import { projectIdsOf } from "@/lib/project-members";
 import type { Track } from "@/lib/types";
 import { useUI } from "@/lib/ui-store";
 import { pickAndImport } from "@/lib/upload/pick";
@@ -48,7 +49,7 @@ export default function Dashboard() {
       list.filter((t) => key(t)).sort((a, b) => (key(b) ?? "").localeCompare(key(a) ?? ""));
     const addedIds = new Set(list.slice(0, 6).map((t) => t.id));
     const tracksBy = new Map<string, Track[]>();
-    for (const t of list) if (t.project_id) tracksBy.set(t.project_id, [...(tracksBy.get(t.project_id) ?? []), t]);
+    for (const t of list) for (const pid of projectIdsOf(t)) tracksBy.set(pid, [...(tracksBy.get(pid) ?? []), t]);
     return {
       added: by((t) => t.created_at).slice(0, 6),
       modified: by((t) => (t.updated_at !== t.created_at ? t.updated_at : null))

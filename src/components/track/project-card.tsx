@@ -21,7 +21,7 @@ import { toast } from "sonner";
 import { Cover, generatedArt } from "@/components/ui/cover";
 import { ContextMenu, DropdownMenu, type MenuEntry } from "@/components/ui/menu";
 import { duplicateProject, trashProject, updateProject, uploadCover } from "@/lib/data/library";
-import { moveTracks } from "@/lib/data/tracks";
+import { addToProjectWithToast } from "@/lib/track-actions";
 import { DND_PROJECT, DND_TRACKS, hasType, readTrackDrag } from "@/lib/dnd";
 import type { Project, Track } from "@/lib/types";
 import { confirm, useUI } from "@/lib/ui-store";
@@ -163,8 +163,7 @@ export function useProjectDrop(project: Project) {
         try {
           const ids = readTrackDrag(e);
           if (ids?.length) {
-            await moveTracks(ids, project.id);
-            toast.success(`Déplacé dans ${project.name}`);
+            await addToProjectWithToast(ids, project);
             return;
           }
           const pid = e.dataTransfer.getData(DND_PROJECT);

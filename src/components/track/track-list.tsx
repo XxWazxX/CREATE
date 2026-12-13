@@ -67,6 +67,8 @@ type Props = {
   home?: boolean;
   /** Project page in project order: rows can be dragged to a new place. */
   onReorder?: (ids: string[]) => void;
+  /** Project page: its id, so "Retirer du projet" targets this project. */
+  projectId?: string | null;
 };
 
 export function TrackList({
@@ -78,6 +80,7 @@ export function TrackList({
   emptyState,
   home = false,
   onReorder,
+  projectId = null,
 }: Props) {
   const router = useRouter();
   const { data: projects = [] } = useProjects();
@@ -271,6 +274,7 @@ export function TrackList({
       home={home}
       projects={projects}
       queue={tracks}
+      contextProjectId={projectId}
       onClick={onRowClick}
       onPlay={play}
       router={router}
@@ -351,6 +355,7 @@ type RowProps = {
   home: boolean;
   projects: Project[];
   queue: Track[];
+  contextProjectId: string | null;
   onClick: (e: React.MouseEvent, t: Track, i: number) => void;
   onPlay: (t: Track) => void;
   router: ReturnType<typeof useRouter>;
@@ -375,6 +380,7 @@ const TrackRow = memo(function TrackRow({
   home,
   projects,
   queue,
+  contextProjectId,
   onClick,
   onPlay,
   router,
@@ -388,7 +394,7 @@ const TrackRow = memo(function TrackRow({
   const job = useUploads((s) => s.jobs.find((j) => j.trackId === track.id && j.kind === "track" && j.stage !== "done"));
   const [menuOpen, setMenuOpen] = useState(false);
   const entries = () => [
-    ...trackMenu(track, { router, projects, queue, selection }),
+    ...trackMenu(track, { router, projects, queue, selection, projectId: contextProjectId }),
     ...(drag
       ? [
           { type: "separator" as const },

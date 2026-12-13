@@ -4,19 +4,31 @@ import { useQuery } from "@tanstack/react-query";
 import { currentUserId, supabase } from "@/lib/supabase/client";
 import { BUCKET, paths, removeFiles, removeFolder } from "@/lib/storage";
 import type { Activity, Stem, Track, TrackVersion } from "@/lib/types";
+import { inProject, positionIn } from "@/lib/project-members";
 import { fileExtension } from "@/lib/utils";
 import { getQueryClient, qk } from "./client";
 
-type Row = Record<string, unknown> & { track_tags?: { tag_id: string }[] };
+type Row = Record<string, unknown> & {
+  track_tags?: { tag_id: string }[];
+  project_tracks?: { project_id: string; position: number | null }[];
+};
 
 export function mapTrack(row: Row): Track {
-  const { track_tags, ...rest } = row;
+  const { track_tags, project_tracks, ...rest } = row;
   const t = rest as unknown as Track;
   return {
     ...t,
     bpm: t.bpm == null ? null : Number(t.bpm),
     file_size: t.file_size == null ? null : Number(t.file_size),
     tag_ids: (track_tags ?? []).map((x) => x.tag_id),
+    ...(project_tracks
+      ? {
+          extra_projects: project_tracks.map((m) => ({
+            project_id: m.project_id,
+            position: m.position == null ? null : Number(m.position),
+          })),
+        }
+      : {}),
   };
 }
 
@@ -29,7 +41,19 @@ function mapVersion(row: Record<string, unknown>): TrackVersion {
   };
 }
 
-const TRACK_SELECT = "*, track_tags(tag_id)";
+/** False until migration 0007 (project_tracks) is applied: then a prod has only one project. */
+let membershipsReady = true;
+const TRACK_SELECT_BASE = "*, track_tags(tag_id)";
+const trackSelect = () =>
+  membershipsReady ? `${TRACK_SELECT_BASE}, project_tracks(project_id, position)` : TRACK_SELECT_BASE;
+
+export class MissingMigrationError extends Error {}
+
+function missingMemberships() {
+  return new MissingMigrationError(
+    "Il manque la migration supabase/migrations/0007_project_tracks.sql : colle-la dans Supabase → SQL Editor → Run.",
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Queries
@@ -40,14 +64,22 @@ export async function fetchTracks(): Promise<Track[]> {
   const pageSize = 1000;
   const all: Track[] = [];
   for (let from = 0; ; from += pageSize) {
-    const { data, error } = await supabase()
-      .from("tracks")
-      .select(TRACK_SELECT)
-      .is("deleted_at", null)
-      .order("created_at", { ascending: false })
-      .range(from, from + pageSize - 1);
+    const page = () =>
+      supabase()
+        .from("tracks")
+        .select(trackSelect())
+        .is("deleted_at", null)
+        .order("created_at", { ascending: false })
+        .range(from, from + pageSize - 1);
+    let { data, error } = await page();
+    if (error && membershipsReady) {
+      // project_tracks not created yet (migration 0007): load without it.
+      membershipsReady = false;
+      ({ data, error } = await page());
+      if (error) membershipsReady = true;
+    }
     if (error) throw error;
-    all.push(...(data as Row[]).map(mapTrack));
+    all.push(...(data as unknown as Row[]).map(mapTrack));
     if (!data || data.length < pageSize) break;
   }
   return all;
@@ -67,7 +99,7 @@ export type TrackDetail = {
 export async function fetchTrackDetail(id: string): Promise<TrackDetail> {
   const sb = supabase();
   const [t, v, s, a] = await Promise.all([
-    sb.from("tracks").select(TRACK_SELECT).eq("id", id).single(),
+    sb.from("tracks").select(trackSelect()).eq("id", id).single(),
     sb.from("track_versions").select("*").eq("track_id", id).order("version_number", { ascending: false }),
     sb.from("stems").select("*").eq("track_id", id).order("position").order("created_at"),
     sb.from("activity").select("*").eq("track_id", id).order("created_at", { ascending: false }).limit(60),
@@ -75,7 +107,7 @@ export async function fetchTrackDetail(id: string): Promise<TrackDetail> {
   if (t.error) throw t.error;
   for (const r of [v, s, a]) if (r.error) throw r.error;
   return {
-    track: mapTrack(t.data as Row),
+    track: mapTrack(t.data as unknown as Row),
     versions: (v.data ?? []).map(mapVersion),
     stems: (s.data ?? []) as Stem[],
     activity: (a.data ?? []) as Activity[],
@@ -130,9 +162,9 @@ function removeFromCache(ids: string[]) {
 }
 
 export async function refreshTrack(id: string): Promise<Track | null> {
-  const { data } = await supabase().from("tracks").select(TRACK_SELECT).eq("id", id).maybeSingle();
+  const { data } = await supabase().from("tracks").select(trackSelect()).eq("id", id).maybeSingle();
   if (!data) return null;
-  const t = mapTrack(data as Row);
+  const t = mapTrack(data as unknown as Row);
   upsertTrackCache(t);
   return t;
 }
@@ -162,6 +194,11 @@ export async function updateTrack(id: string, patch: Partial<EditableTrack>) {
     if (before) patchTrackCache(id, before);
     throw error;
   }
+  // New main project that was one of its extra ones: not listed twice.
+  if (patch.project_id && before?.extra_projects?.some((m) => m.project_id === patch.project_id)) {
+    patchTrackCache(id, { extra_projects: before.extra_projects.filter((m) => m.project_id !== patch.project_id) });
+    await supabase().from("project_tracks").delete().eq("project_id", patch.project_id).eq("track_id", id);
+  }
 }
 
 export function toggleFavorite(track: Pick<Track, "id" | "favorite">) {
@@ -174,10 +211,17 @@ export function hasTrackPositions() {
   return !!list?.length && "position" in list[0];
 }
 
-export class MissingMigrationError extends Error {}
+/** Sets the place of a prod in one project (its main project, or an extra one). */
+function withPosition(t: Track, projectId: string, position: number | null): Track {
+  if (t.project_id === projectId) return { ...t, position };
+  return {
+    ...t,
+    extra_projects: t.extra_projects?.map((m) => (m.project_id === projectId ? { ...m, position } : m)),
+  };
+}
 
 /** New order of a project's prods (drag & drop). Saves only the rows whose place changed. */
-export async function reorderTracks(orderedIds: string[]) {
+export async function reorderTracks(orderedIds: string[], projectId: string) {
   if (!hasTrackPositions()) {
     throw new MissingMigrationError(
       "Il manque la migration supabase/migrations/0006_track_position.sql : colle-la dans Supabase → SQL Editor → Run.",
@@ -185,15 +229,23 @@ export async function reorderTracks(orderedIds: string[]) {
   }
   const qc = getQueryClient();
   const before = qc.getQueryData<Track[]>(qk.tracks);
-  const current = new Map(before?.map((t) => [t.id, t.position ?? null]));
-  const changed = orderedIds.map((id, i) => ({ id, position: i + 1 })).filter((x) => current.get(x.id) !== x.position);
+  const byId = new Map(before?.map((t) => [t.id, t]));
+  const changed = orderedIds
+    .map((id, i) => ({ id, position: i + 1, track: byId.get(id) }))
+    .filter((x): x is { id: string; position: number; track: Track } => !!x.track)
+    .filter((x) => positionIn(x.track, projectId) !== x.position);
   if (!changed.length) return;
   const next = new Map(changed.map((c) => [c.id, c.position]));
   qc.setQueryData<Track[]>(qk.tracks, (list) =>
-    list?.map((t) => (next.has(t.id) ? { ...t, position: next.get(t.id) } : t)),
+    list?.map((t) => (next.has(t.id) ? withPosition(t, projectId, next.get(t.id)!) : t)),
   );
+  const sb = supabase();
   const results = await Promise.all(
-    changed.map((c) => supabase().from("tracks").update({ position: c.position }).eq("id", c.id)),
+    changed.map((c) =>
+      c.track.project_id === projectId
+        ? sb.from("tracks").update({ position: c.position }).eq("id", c.id)
+        : sb.from("project_tracks").update({ position: c.position }).eq("project_id", projectId).eq("track_id", c.id),
+    ),
   );
   const failed = results.find((r) => r.error);
   if (failed?.error) {
@@ -202,16 +254,98 @@ export async function reorderTracks(orderedIds: string[]) {
   }
 }
 
+function cachedTracks(ids: string[]): Track[] {
+  const list = getQueryClient().getQueryData<Track[]>(qk.tracks) ?? [];
+  const set = new Set(ids);
+  return list.filter((t) => set.has(t.id));
+}
+
+/** Changes the prods' main project. "Aucun projet" (null) takes them out of every project. */
 export async function moveTracks(ids: string[], projectId: string | null) {
+  const sb = supabase();
   // Arriving in a project: placed after its ordered prods.
   const patch = hasTrackPositions() ? { project_id: projectId, position: null } : { project_id: projectId };
-  ids.forEach((id) => patchTrackCache(id, patch));
-  const { error } = await supabase().from("tracks").update(patch).in("id", ids);
+  const tracks = cachedTracks(ids);
+  ids.forEach((id) => {
+    const t = tracks.find((x) => x.id === id);
+    patchTrackCache(id, {
+      ...patch,
+      ...(t?.extra_projects
+        ? { extra_projects: projectId ? t.extra_projects.filter((m) => m.project_id !== projectId) : [] }
+        : {}),
+    });
+  });
+  const { error } = await sb.from("tracks").update(patch).in("id", ids);
   if (error) {
     await getQueryClient().invalidateQueries({ queryKey: qk.tracks });
     throw error;
   }
+  // A prod is never listed twice in the same project.
+  if (membershipsReady && tracks.some((t) => t.extra_projects?.length)) {
+    const del = sb.from("project_tracks").delete().in("track_id", ids);
+    await (projectId ? del.eq("project_id", projectId) : del);
+  }
   void getQueryClient().invalidateQueries({ queryKey: qk.projects });
+}
+
+/** Adds the prods to a project without taking them out of the ones they are already in. */
+export async function addToProject(ids: string[], projectId: string): Promise<number> {
+  const tracks = cachedTracks(ids).filter((t) => !inProject(t, projectId));
+  if (!tracks.length) return 0;
+  const homeless = tracks.filter((t) => !t.project_id).map((t) => t.id);
+  const elsewhere = tracks.filter((t) => t.project_id);
+  if (elsewhere.length && !membershipsReady) throw missingMemberships();
+  if (homeless.length) await moveTracks(homeless, projectId);
+  if (elsewhere.length) {
+    elsewhere.forEach((t) =>
+      patchTrackCache(t.id, { extra_projects: [...(t.extra_projects ?? []), { project_id: projectId, position: null }] }),
+    );
+    const { error } = await supabase()
+      .from("project_tracks")
+      .insert(elsewhere.map((t) => ({ project_id: projectId, track_id: t.id })));
+    if (error) {
+      await getQueryClient().invalidateQueries({ queryKey: qk.tracks });
+      throw error;
+    }
+  }
+  void getQueryClient().invalidateQueries({ queryKey: qk.projects });
+  return tracks.length;
+}
+
+/**
+ * Takes the prods out of one project only; they stay in the library and in their other projects.
+ * If it was their main project, the next project they are in becomes the main one.
+ */
+export async function removeFromProject(ids: string[], projectId: string): Promise<number> {
+  const sb = supabase();
+  const tracks = cachedTracks(ids).filter((t) => inProject(t, projectId));
+  for (const t of tracks) {
+    const extras = t.extra_projects ?? [];
+    if (t.project_id !== projectId) {
+      patchTrackCache(t.id, { extra_projects: extras.filter((m) => m.project_id !== projectId) });
+      const { error } = await sb.from("project_tracks").delete().eq("project_id", projectId).eq("track_id", t.id);
+      if (error) throw error;
+      continue;
+    }
+    const heir = extras[0];
+    if (!heir) {
+      await moveTracks([t.id], null);
+      continue;
+    }
+    // Promote the next project: it becomes the main one, with the prod's place there.
+    patchTrackCache(t.id, { project_id: heir.project_id, position: heir.position, extra_projects: extras.slice(1) });
+    const { error } = await sb
+      .from("tracks")
+      .update({ project_id: heir.project_id, position: heir.position })
+      .eq("id", t.id);
+    if (error) {
+      await getQueryClient().invalidateQueries({ queryKey: qk.tracks });
+      throw error;
+    }
+    await sb.from("project_tracks").delete().eq("project_id", heir.project_id).eq("track_id", t.id);
+  }
+  void getQueryClient().invalidateQueries({ queryKey: qk.projects });
+  return tracks.length;
 }
 
 export async function trashTracks(ids: string[]) {
@@ -231,9 +365,9 @@ export async function restoreTracks(ids: string[]) {
     .from("tracks")
     .update({ deleted_at: null })
     .in("id", ids)
-    .select(TRACK_SELECT);
+    .select(trackSelect());
   if (error) throw error;
-  (data as Row[]).map(mapTrack).forEach(upsertTrackCache);
+  (data as unknown as Row[]).map(mapTrack).forEach(upsertTrackCache);
   void getQueryClient().invalidateQueries({ queryKey: qk.trash });
 }
 

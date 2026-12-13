@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Cover } from "@/components/ui/cover";
 import { shortKey } from "@/lib/music";
+import { projectIdsOf } from "@/lib/project-members";
 import type { Project, Track } from "@/lib/types";
 import { formatBpm } from "@/lib/utils";
 
@@ -39,7 +40,9 @@ export function FolderGrid({
 
   // Parents that aren't loaded (trashed) count as "no parent", like the sidebar does.
   const parentOf = (p: Project) => (p.parent_id && byId.has(p.parent_id) ? p.parent_id : null);
-  const projectOf = (t: Track) => (t.project_id && byId.has(t.project_id) ? t.project_id : null);
+  /** Loaded projects the prod is in (it can be in several). */
+  const projectsOf = (t: Track) => projectIdsOf(t).filter((id) => byId.has(id));
+  const isIn = (t: Track, id: string | null) => (id ? projectsOf(t).includes(id) : !projectsOf(t).length);
   const here = open?.id ?? null;
 
   const subProjects = grouped
@@ -47,11 +50,11 @@ export function FolderGrid({
         .filter((p) => parentOf(p) === here)
         .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
     : [];
-  const shown = grouped ? tracks.filter((t) => projectOf(t) === here) : tracks;
+  const shown = grouped ? tracks.filter((t) => isIn(t, here)) : tracks;
 
   /** Tracks in a project, sub-projects included. */
   const countIn = (id: string): number =>
-    tracks.filter((t) => projectOf(t) === id).length +
+    tracks.filter((t) => isIn(t, id)).length +
     projects.filter((p) => parentOf(p) === id).reduce((n, p) => n + countIn(p.id), 0);
 
   const trail: Project[] = [];

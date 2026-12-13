@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Check,
   Copy,
   Download,
   ExternalLink,
@@ -18,7 +19,16 @@ import {
 import { toast } from "sonner";
 import type { MenuEntry } from "@/components/ui/menu";
 import { getQueryClient, qk } from "@/lib/data/client";
-import { duplicateTrack, moveTracks, restoreTracks, toggleFavorite, trashTracks } from "@/lib/data/tracks";
+import {
+  addToProject,
+  duplicateTrack,
+  MissingMigrationError,
+  removeFromProject,
+  restoreTracks,
+  toggleFavorite,
+  trashTracks,
+} from "@/lib/data/tracks";
+import { inProject, projectIdsOf } from "@/lib/project-members";
 import { usePlayer, trackToItem } from "@/lib/player/store";
 import { downloadUrl, triggerDownload } from "@/lib/storage";
 import type { Project, Track } from "@/lib/types";
@@ -66,29 +76,58 @@ export async function trashWithUndo(ids: string[]) {
   }
 }
 
-export async function removeFromProjectWithUndo(ids: string[]) {
-  const before = new Map<string, string[]>();
-  for (const id of ids) {
-    const pid = findTrack(id)?.project_id;
-    if (pid) before.set(pid, [...(before.get(pid) ?? []), id]);
-  }
-  const moved = [...before.values()].flat();
-  if (!moved.length) return;
+export async function addToProjectWithToast(ids: string[], project: Pick<Project, "id" | "name">) {
   try {
-    await moveTracks(moved, null);
-    toast(`${moved.length > 1 ? `${moved.length} morceaux retirés` : "Morceau retiré"} du projet`, {
+    const n = await addToProject(ids, project.id);
+    if (!n) return void toast(`Déjà dans ${project.name}`);
+    toast.success(`${n > 1 ? `${n} morceaux ajoutés` : "Ajouté"} à ${project.name}`);
+  } catch (e) {
+    toast.error(errorMessage(e), { duration: e instanceof MissingMigrationError ? 15000 : 5000 });
+  }
+}
+
+/** Takes the prods out of one project only: they stay in the library and their other projects. */
+export async function removeFromProjectWithUndo(ids: string[], project: Pick<Project, "id" | "name">) {
+  const inside = ids.filter((id) => {
+    const t = findTrack(id);
+    return t && inProject(t, project.id);
+  });
+  if (!inside.length) return;
+  try {
+    await removeFromProject(inside, project.id);
+    toast(`${inside.length > 1 ? `${inside.length} morceaux retirés` : "Morceau retiré"} de ${project.name}`, {
       description: "Toujours disponible dans la bibliothèque",
       action: {
         label: "Annuler",
-        onClick: () =>
-          void Promise.all([...before].map(([pid, list]) => moveTracks(list, pid))).catch((e) =>
-            toast.error(errorMessage(e)),
-          ),
+        onClick: () => void addToProject(inside, project.id).catch((e) => toast.error(errorMessage(e))),
       },
     });
   } catch (e) {
     toast.error("Impossible de retirer du projet", { description: errorMessage(e) });
   }
+}
+
+/** "Retirer du projet": the current project, or a choice when the prods are in several. */
+function removeEntries(ids: string[], ctx: { projects: Project[]; projectId?: string | null }): MenuEntry[] {
+  const byId = new Map(ctx.projects.map((p) => [p.id, p]));
+  const tracks = ids.map(findTrack).filter((t): t is Track => !!t);
+  const current = ctx.projectId ? byId.get(ctx.projectId) : undefined;
+  if (current && tracks.some((t) => inProject(t, current.id))) {
+    return [{ label: "Retirer du projet", icon: FolderMinus, onSelect: () => removeFromProjectWithUndo(ids, current) }];
+  }
+  const ins = [...new Set(tracks.flatMap(projectIdsOf))].map((id) => byId.get(id)).filter((p): p is Project => !!p);
+  if (!ins.length) return [];
+  if (ins.length === 1) {
+    return [{ label: "Retirer du projet", icon: FolderMinus, onSelect: () => removeFromProjectWithUndo(ids, ins[0]) }];
+  }
+  return [
+    {
+      type: "submenu",
+      label: "Retirer d'un projet",
+      icon: FolderMinus,
+      items: ins.map<MenuEntry>((p) => ({ label: p.name, onSelect: () => removeFromProjectWithUndo(ids, p) })),
+    },
+  ];
 }
 
 export async function duplicateWithToast(track: Track) {
@@ -103,7 +142,7 @@ export async function duplicateWithToast(track: Track) {
 
 export function trackMenu(
   track: Track,
-  ctx: { router: Router; projects: Project[]; queue?: Track[]; selection?: string[] },
+  ctx: { router: Router; projects: Project[]; queue?: Track[]; selection?: string[]; projectId?: string | null },
 ): MenuEntry[] {
   const ui = useUI.getState();
   const ids =
@@ -111,24 +150,26 @@ export function trackMenu(
   const multi = ids.length > 1;
   const isMp3Available = !!track.preview_path || track.mime_type === "audio/mpeg";
   const isLosslessOriginal = !!track.mime_type && track.mime_type !== "audio/mpeg";
+  const selected = ids.map((id) => (id === track.id ? track : findTrack(id))).filter((t): t is Track => !!t);
 
+  // Adds without taking the prods out of their other projects (a prod can be in several).
   const projectItems: MenuEntry[] = [
-    { label: "Aucun projet", onSelect: () => void moveTracks(ids, null).catch((e) => toast.error(errorMessage(e))) },
+    ...ctx.projects.slice(0, 30).map<MenuEntry>((p) => {
+      const already = selected.length > 0 && selected.every((t) => inProject(t, p.id));
+      return {
+        label: p.name,
+        icon: already ? Check : undefined,
+        disabled: already,
+        onSelect: () => void addToProjectWithToast(ids, p),
+      };
+    }),
     ...(ctx.projects.length ? [{ type: "separator" } as MenuEntry] : []),
-    ...ctx.projects.slice(0, 30).map<MenuEntry>((p) => ({
-      label: p.name,
-      onSelect: () =>
-        void moveTracks(ids, p.id)
-          .then(() => toast.success(`Déplacé dans ${p.name}`))
-          .catch((e) => toast.error(errorMessage(e))),
-    })),
-    { type: "separator" },
     {
       label: "Nouveau projet…",
       icon: FolderPlus,
       onSelect: () => ui.openDialog({ type: "project", mode: "create", kind: "project", moveTrackIds: ids }),
     },
-    { label: "Choisir…", icon: FolderInput, onSelect: () => ui.openDialog({ type: "move", trackIds: ids }) },
+    { label: "Choisir…", icon: FolderInput, onSelect: () => ui.openDialog({ type: "move", trackIds: ids, add: true }) },
   ];
 
   if (multi) {
@@ -143,9 +184,7 @@ export function trackMenu(
         },
       },
       { type: "submenu", label: "Ajouter à un projet", icon: FolderInput, items: projectItems },
-      ...(ids.some((id) => findTrack(id)?.project_id)
-        ? [{ label: "Retirer du projet", icon: FolderMinus, onSelect: () => removeFromProjectWithUndo(ids) } as MenuEntry]
-        : []),
+      ...removeEntries(ids, ctx),
       { type: "separator" },
       { label: `Supprimer ${ids.length} morceaux`, icon: Trash2, danger: true, onSelect: () => trashWithUndo(ids) },
     ];
@@ -188,15 +227,7 @@ export function trackMenu(
     },
     { label: "Renommer", icon: Type, onSelect: () => ui.openDialog({ type: "rename-track", trackId: track.id }) },
     { type: "submenu", label: "Ajouter à un projet", icon: FolderInput, items: projectItems },
-    ...(track.project_id
-      ? [
-          {
-            label: "Retirer du projet",
-            icon: FolderMinus,
-            onSelect: () => removeFromProjectWithUndo([track.id]),
-          } as MenuEntry,
-        ]
-      : []),
+    ...removeEntries(ids, ctx),
     {
       label: track.favorite ? "Retirer des favoris" : "Ajouter aux favoris",
       icon: track.favorite ? HeartOff : Heart,

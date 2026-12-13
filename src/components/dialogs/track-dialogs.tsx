@@ -9,10 +9,10 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Input, Textarea } from "@/components/ui/input";
 import { createProject, projectSubtree, updateProject, useProjects } from "@/lib/data/library";
-import { moveTracks, setTrackTags, updateTrack, useTrackDetail } from "@/lib/data/tracks";
+import { addToProject, moveTracks, setTrackTags, updateTrack, useTrackDetail } from "@/lib/data/tracks";
 import { keyLabel, normalizeKey } from "@/lib/music";
 import { usePlayer } from "@/lib/player/store";
-import { findTrack } from "@/lib/track-actions";
+import { addToProjectWithToast, findTrack } from "@/lib/track-actions";
 import type { Track } from "@/lib/types";
 import { useUI } from "@/lib/ui-store";
 import { redetect } from "@/lib/upload/uploads";
@@ -248,7 +248,7 @@ function ProjectPicker({
 }: {
   onPick: (id: string | null) => void;
   exclude?: string[];
-  noneLabel: string;
+  noneLabel?: string;
 }) {
   const { data: projects = [] } = useProjects();
   const [q, setQ] = useState("");
@@ -264,12 +264,14 @@ function ProjectPicker({
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Chercher un projet" className="pl-9" />
       </div>
       <div className="max-h-72 overflow-y-auto">
-        <button
-          onClick={() => onPick(null)}
-          className="text-muted hover:bg-hover hover:text-fg flex h-9 w-full items-center gap-2.5 rounded-md px-2 text-[13px]"
-        >
-          {noneLabel}
-        </button>
+        {noneLabel ? (
+          <button
+            onClick={() => onPick(null)}
+            className="text-muted hover:bg-hover hover:text-fg flex h-9 w-full items-center gap-2.5 rounded-md px-2 text-[13px]"
+          >
+            {noneLabel}
+          </button>
+        ) : null}
         {list.map(({ project, depth }) => (
           <button
             key={project.id}
@@ -290,13 +292,25 @@ function ProjectPicker({
   );
 }
 
-export function MoveDialog({ trackIds, onClose }: { trackIds: string[]; onClose: () => void }) {
+export function MoveDialog({ trackIds, add, onClose }: { trackIds: string[]; add?: boolean; onClose: () => void }) {
+  const { data: projects = [] } = useProjects();
+  const what = trackIds.length > 1 ? `${trackIds.length} morceaux` : "le morceau";
+  if (add) {
+    return (
+      <Dialog open onOpenChange={(o) => !o && onClose()} title={`Ajouter ${what} à…`}>
+        <ProjectPicker
+          onPick={async (id) => {
+            const p = projects.find((x) => x.id === id);
+            if (!p) return;
+            onClose();
+            await addToProjectWithToast(trackIds, p);
+          }}
+        />
+      </Dialog>
+    );
+  }
   return (
-    <Dialog
-      open
-      onOpenChange={(o) => !o && onClose()}
-      title={`Déplacer ${trackIds.length > 1 ? `${trackIds.length} morceaux` : "le morceau"} vers…`}
-    >
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={`Déplacer ${what} vers…`}>
       <ProjectPicker
         noneLabel="Aucun projet (bibliothèque uniquement)"
         onPick={async (id) => {
@@ -359,7 +373,7 @@ export function ProjectDialog({
     try {
       if (state.mode === "create") {
         const p = await createProject({ name, kind: state.kind, parent_id: state.parentId ?? null });
-        if (state.moveTrackIds?.length) await moveTracks(state.moveTrackIds, p.id);
+        if (state.moveTrackIds?.length) await addToProject(state.moveTrackIds, p.id);
         toast.success(`${state.kind === "folder" ? "Dossier créé" : "Projet créé"}`);
         onClose();
         if (!state.moveTrackIds?.length) router.push(`/projects/${p.id}`);

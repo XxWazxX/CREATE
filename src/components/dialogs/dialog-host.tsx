@@ -28,7 +28,7 @@ export function DialogHost() {
           onClose={close}
         />
       ) : null}
-      {dialog?.type === "move" ? <MoveDialog trackIds={dialog.trackIds} onClose={close} /> : null}
+      {dialog?.type === "move" ? <MoveDialog trackIds={dialog.trackIds} add={dialog.add} onClose={close} /> : null}
       {dialog?.type === "rename-track" ? <RenameTrackDialog trackId={dialog.trackId} onClose={close} /> : null}
       {dialog?.type === "project" ? <ProjectDialog state={dialog} onClose={close} /> : null}
       {dialog?.type === "move-project" ? <MoveProjectDialog projectId={dialog.projectId} onClose={close} /> : null}

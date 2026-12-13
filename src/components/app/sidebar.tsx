@@ -26,7 +26,7 @@ import { Cover } from "@/components/ui/cover";
 import { DropdownMenu } from "@/components/ui/menu";
 import { Kbd } from "@/components/ui/input";
 import { updateProject, useProjects } from "@/lib/data/library";
-import { moveTracks } from "@/lib/data/tracks";
+import { addToProjectWithToast } from "@/lib/track-actions";
 import { DND_PROJECT, DND_TRACKS, hasType, readTrackDrag } from "@/lib/dnd";
 import type { Project } from "@/lib/types";
 import { useUI } from "@/lib/ui-store";
@@ -297,8 +297,7 @@ function TreeNode({
     try {
       const ids = readTrackDrag(e);
       if (ids?.length) {
-        await moveTracks(ids, project.id);
-        toast.success(`${ids.length > 1 ? `${ids.length} morceaux déplacés` : "Morceau déplacé"} dans ${project.name}`);
+        await addToProjectWithToast(ids, project);
         return;
       }
       const pid = e.dataTransfer.getData(DND_PROJECT);

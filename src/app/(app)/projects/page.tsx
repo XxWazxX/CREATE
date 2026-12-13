@@ -8,6 +8,7 @@ import { EmptyState, PageHeader } from "@/components/ui/misc";
 import { Skeleton } from "@/components/ui/spinner";
 import { useProjects } from "@/lib/data/library";
 import { useTracks } from "@/lib/data/tracks";
+import { projectIdsOf } from "@/lib/project-members";
 import { useUI } from "@/lib/ui-store";
 
 export default function ProjectsPage() {
@@ -19,7 +20,7 @@ export default function ProjectsPage() {
     const list = projects ?? [];
     const ids = new Set(list.map((p) => p.id));
     const tracksBy = new Map<string, typeof tracks>();
-    for (const t of tracks) if (t.project_id) tracksBy.set(t.project_id, [...(tracksBy.get(t.project_id) ?? []), t]);
+    for (const t of tracks) for (const pid of projectIdsOf(t)) tracksBy.set(pid, [...(tracksBy.get(pid) ?? []), t]);
     const childCount = new Map<string, number>();
     for (const p of list) if (p.parent_id) childCount.set(p.parent_id, (childCount.get(p.parent_id) ?? 0) + 1);
     const roots = list

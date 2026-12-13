@@ -42,6 +42,7 @@ import { renderProjectEmail } from "@/lib/email/template";
 import type { Project, ProjectShare } from "@/lib/types";
 import { confirm } from "@/lib/ui-store";
 import { shareDbError } from "@/lib/project-share-input";
+import { inProject, positionIn } from "@/lib/project-members";
 import { cn, errorMessage, relativeDate, shortDate } from "@/lib/utils";
 import { RecipientPicker } from "./recipient-picker";
 
@@ -93,7 +94,7 @@ export function ProjectShareDialog({
   const { data: shares, isLoading, error: sharesError } = useProjectShares(projectId);
   const project = projects.find((p) => p.id === projectId);
   const trackCount = useMemo(
-    () => tracks.filter((t) => t.project_id === projectId && t.file_path).length,
+    () => tracks.filter((t) => inProject(t, projectId) && t.file_path).length,
     [tracks, projectId],
   );
   const [view, setView] = useState<View | null>(initialView === "email" ? { name: "email", shareId: null } : null);
@@ -531,8 +532,8 @@ function EmailView({
   const projectTracks = useMemo(
     () =>
       tracks
-        .filter((t) => t.project_id === project.id && t.file_path)
-        .sort((a, b) => a.created_at.localeCompare(b.created_at)),
+        .filter((t) => inProject(t, project.id) && t.file_path)
+        .sort((a, b) => (positionIn(a, project.id) ?? Infinity) - (positionIn(b, project.id) ?? Infinity) || a.created_at.localeCompare(b.created_at)),
     [tracks, project.id],
   );
   const titles = projectTracks.map((t) => t.title);

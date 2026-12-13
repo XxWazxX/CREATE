@@ -24,6 +24,7 @@ import { filterAnalytics, useAnalytics, type Period } from "@/lib/data/analytics
 import { useArtists } from "@/lib/data/artists";
 import { useProjects } from "@/lib/data/library";
 import { useTracks } from "@/lib/data/tracks";
+import { inProject } from "@/lib/project-members";
 import { relativeDate } from "@/lib/utils";
 
 /**
@@ -147,7 +148,7 @@ export default function ArtistStatsPage() {
 
             {projectIds.map((pid) => {
               const plays = view.plays.filter((p) => p.project_id === pid);
-              const ids = tracks.filter((t) => t.project_id === pid).map((t) => t.id);
+              const ids = tracks.filter((t) => inProject(t, pid)).map((t) => t.id);
               return (
                 <Section key={pid} title={`Projet : ${projectName(pid)}`}>
                   {ids.length || plays.length ? (
